@@ -205,6 +205,8 @@ Whole-word matching matters: `(?<![\w-])term(?![\w-])` stops "dart" from matchin
 | Keyword / metadata match *(this lab)* | ~0 | No |
 | Embedding similarity to the corpus (max score > threshold) | 1 embedding | Partly |
 | LLM router: "rag / chat / off-topic" *(notebook 05)* | 1 LLM call | Yes |
+| Your own trained classifier *(`adaptive-rag-study-guide.md`, section 8.3)* | No API cost, but needs labeled questions | Partly |
+| Jev, a hosted decision model *(same guide, section 8.5)* | 1 small API call | Yes |
 | Fine-tuned `[Retrieve]` token *(Self-RAG paper)* | built into generation | Yes |
 
 **Hybrid pattern:** keywords first; call the LLM router only when nothing matches.
@@ -479,4 +481,6 @@ and retrieves even when it doesn't need to.
 
 - Asai et al., *Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection* (2023)
 - LangGraph docs: conditional edges and streaming
+- `adaptive-rag-study-guide.md`, section 8.4: a custom router that tries cheap checks first and calls an LLM only when unsure
+- `corrective-rag-study-guide.md`: checking the retrieved documents before using them
 - Notebook 04 (CRAG) grades the retrieved documents, and notebook 05 (Adaptive RAG) routes questions with an LLM

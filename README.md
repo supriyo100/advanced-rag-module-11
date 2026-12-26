@@ -38,6 +38,19 @@ result **live** against real services.
 > 💡 **Suggested order is the numbering.** Notebooks 01–02 build the
 > cost-and-retrieval intuition that 03–05 spend.
 
+## 📝 Study Guides
+
+Longer notes with diagrams, worked examples and self-check questions. Read them alongside
+the notebooks.
+
+| Guide | Goes with | What it covers |
+|-------|-----------|----------------|
+| [`vector-quantization-guide.md`](vector-quantization-guide.md) | 01 | Quantization types, the math, and how to choose one |
+| [`turboquant-study-guide.md`](turboquant-study-guide.md) | 01 | TurboQuant: random rotation, optimal codebooks and unbiased estimates |
+| [`self-rag-study-guide.md`](self-rag-study-guide.md) | 03 | When to retrieve, entity search, guardrails and reflection |
+| [`corrective-rag-study-guide.md`](corrective-rag-study-guide.md) | 04 | Grading documents, the three actions, web search and cited answers |
+| [`adaptive-rag-study-guide.md`](adaptive-rag-study-guide.md) | 05 | Multi-step retrieval, asking the user, training a classifier, custom routers and Jev |
+
 ## 🧠 What you will learn
 
 - 🗜️ **Vector quantization** — why `float32` vectors eat RAM, and how SQ / PQ / BQ

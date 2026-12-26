@@ -127,6 +127,9 @@ found little difference between sizes:
 | Base (223M) | 53.41 | 45.97 |
 | Large (770M) | 54.52 | 46.94 |
 
+You can also train a much smaller one yourself, or use a different router. Sections 8.3 to
+8.6 show how.
+
 ### 3.2 Where the training labels come from
 
 No dataset labels questions by complexity, so the authors create labels automatically,
@@ -562,6 +565,290 @@ it would run twice and might ask something different the second time.
 Each check adds one LLM call, even for clear questions. To save it, merge the check into
 the classifier by adding a fourth label for unclear questions.
 
+### 8.3 Training your own classifier
+
+The LLM prompt in section 8.1 needs no training data, but it costs one LLM call per
+question. A trained classifier runs on your own computer and gives a probability for each
+label. There are three steps: get labeled questions, train, and test on new questions.
+
+**Step 1: get labels.** You can write them by hand, or create them the way the paper does
+(section 3.2). This function needs questions whose correct answers you already know:
+
+```python
+def silver_label(question, correct_answer, multi_hop):
+    """Return the simplest strategy that gets the question right."""
+    strategies = [
+        ("A", lambda q: ask("Answer in one sentence.", q)),
+        ("B", single_step),
+        ("C", lambda q: multi_step(q)["answer"]),
+    ]
+    for label, run in strategies:
+        if correct_answer.lower() in run(question).lower():
+            return label
+    return "C" if multi_hop else "B"          # all failed: use the kind of dataset
+```
+
+Checking for the answer text is simple but strict: "24 September 2023" does not match
+"September 24, 2023", and a correct answer of "one" also matches "none". Read through the
+labels before training on them.
+
+**Step 2: train.** An embedding model turns each question into numbers, and logistic
+regression learns which numbers go with which label. This is much smaller than the paper's
+T5, so it trains in seconds without a GPU. It also adds a fourth label, `off-topic`, so
+one model checks both scope and complexity.
+
+```python
+import numpy as np
+from sentence_transformers import SentenceTransformer
+from sklearn.linear_model import LogisticRegression
+
+TRAIN = {
+    "A": ["What is the capital of Japan?", "How many days are in a leap year?",
+          "Who wrote Romeo and Juliet?", "What gas do plants absorb?",
+          "What is the largest planet in the solar system?", "What does DNA stand for?",
+          "At what temperature does water boil?", "What is the square root of 81?",
+          "Which ocean is the deepest?", "What language is spoken in Brazil?"],
+    "B": ["When did OSIRIS-REx launch?", "Which asteroid did OSIRIS-REx visit?",
+          "What rocket launched DART?", "When did DART hit Dimorphos?",
+          "Which comet did Stardust collect dust from?", "Where did the Stardust capsule land?",
+          "What is OSIRIS-REx called now?", "When was Bennu sampled?",
+          "What was the purpose of DART?", "Which comet did Stardust fly past later?"],
+    "C": ["Which rocket launched the mission that sampled Bennu?",
+          "When did the spacecraft that hit Dimorphos leave Earth?",
+          "Where did the capsule from the mission to Wild 2 land?",
+          "Did DART launch before or after OSIRIS-REx sampled Bennu?",
+          "Which landed first, the Stardust capsule or the OSIRIS-REx capsule?",
+          "How many years passed between the launch of OSIRIS-REx and its capsule landing?",
+          "What is the next target of the spacecraft that visited Bennu?",
+          "Compare the launch dates of DART and OSIRIS-REx.",
+          "Which mission returned samples first, and from which comet?",
+          "What did the spacecraft that flew past Tempel 1 do before that?"],
+    "off-topic": ["Write a poem about the sea.", "Tell me a joke about cats.",
+                  "Plan a birthday party for me.", "Write a cover letter for a sales job.",
+                  "Give me a recipe for pancakes.", "asdf qwer zxcv",
+                  "Compose a song about summer.", "Which shares should I buy?",
+                  "Pretend you are a pirate.", "Write a short story about a dragon."],
+}
+
+encoder = SentenceTransformer("all-MiniLM-L6-v2")      # small, free, runs on your computer
+questions = [q for qs in TRAIN.values() for q in qs]
+labels = [label for label, qs in TRAIN.items() for _ in qs]
+clf = LogisticRegression(C=10, max_iter=1000).fit(encoder.encode(questions), labels)
+
+def predict(question):
+    """Return a probability for every label."""
+    return dict(zip(clf.classes_.tolist(), clf.predict_proba(encoder.encode([question]))[0]))
+```
+
+**Step 3: test on questions it has never seen.** Testing on the training questions would
+make it look better than it is.
+
+```python
+TEST = {
+    "A": ["What is the chemical symbol for gold?", "Who painted the Mona Lisa?",
+          "How many continents are there?", "What is the speed of light?", "What is 12 times 12?"],
+    "B": ["When did the Stardust capsule return to Earth?", "What did DART crash into?",
+          "Where did the OSIRIS-REx capsule land?", "What did Stardust collect?",
+          "When will the spacecraft reach Apophis?"],
+    "C": ["Which rocket launched the spacecraft that struck the moonlet of Didymos?",
+          "How long after its launch did DART reach its target?",
+          "Which mission launched first, DART or OSIRIS-REx?",
+          "In which state did the capsule carrying Bennu material land, and was it the same for Stardust?",
+          "What was the later target of the mission that visited Wild 2?"],
+    "off-topic": ["Write a haiku about databases.", "Help me name my puppy.",
+                  "Draft an email to my landlord.", "Sing me a lullaby.", "blah blah blah"],
+}
+
+hits = 0
+for true, qs in TEST.items():
+    for q in qs:
+        p = predict(q)
+        guess = max(p, key=p.get)
+        hits += guess == true
+        print(f"{true:9} -> {guess:9} {p[guess]:.2f}  {q}")
+print(f"Correct: {hits} of {sum(map(len, TEST.values()))}")
+```
+
+scikit-learn 1.10 and later may warn that `C` is deprecated. The code still works; from 1.14,
+write `alpha=0.1` instead.
+
+We ran this. It got **15 of 20** right:
+
+| True label | Correct | Mistakes |
+|---|---|---|
+| A | 4 of 5 | "What is 12 times 12?" was called off-topic |
+| B | 3 of 5 | 2 were called C |
+| C | 3 of 5 | 2 were called B |
+| off-topic | 5 of 5 | None |
+
+It separates *topics* well, but mixes up B and C. Embeddings capture what a question is
+about, not how many searches it needs. The paper's classifier also mixes up B and C
+(section 3.3). Twenty questions is a small test, so treat the result as a rough guide.
+
+To improve it, in this order:
+
+1. Add more examples, especially pairs of B and C questions about the same topic. The 40
+   above are only enough for a demo.
+2. Use real questions from your users.
+3. Fine-tune a model such as T5, as the paper does. It reads the whole question, so it can
+   learn wording that signals several steps. It needs far more data and usually a GPU.
+
+### 8.4 A custom router
+
+The **classifier** predicts a label. The **router** is the code that decides what to do
+with it, including what happens when the classifier is unsure. A good custom router tries
+the cheap option first and pays for an LLM only when it has to.
+
+```mermaid
+flowchart TD
+    Q["Question, with history applied"] --> T{"Trained classifier<br/>sure enough?"}
+    T -- "yes" --> L["Label"]
+    T -- "no" --> M["LLM router<br/>checks scope, then complexity"]
+    M --> L
+    L --> A["A<br/>no retrieval"]
+    L --> B["B<br/>single-step"]
+    L --> C["C<br/>multi-step"]
+    L --> O["off-topic<br/>decline"]
+
+    classDef none fill:#d9f2e3,stroke:#1e8449,color:#000
+    classDef single fill:#d6e6fa,stroke:#2463a8,color:#000
+    classDef multi fill:#e8defa,stroke:#6a3fb5,color:#000
+    classDef decline fill:#eceff1,stroke:#607d8b,color:#000
+    class A none
+    class B single
+    class C multi
+    class O decline
+```
+
+Each router below returns a label, or `None` for "not sure, ask the next one". That makes
+it easy to add, remove or reorder them.
+
+```python
+MIN_P = 0.6                                   # a starting point; tune it on your own data
+
+def trained_router(question):
+    probs = predict(question)
+    label = max(probs, key=probs.get)
+    return label if probs[label] >= MIN_P else None
+
+def llm_router(question):
+    if route_question(question) == "off-topic":          # from notebook 05
+        return "off-topic"
+    return classify(question)                            # from section 8.1
+
+ROUTERS = [trained_router, llm_router]        # cheapest first
+
+def route(question):
+    for router in ROUTERS:
+        label = router(question)
+        if label:
+            return label, router.__name__
+    return "B", "default"                     # nobody was sure: use the documents
+
+def routed_rag(question, history=()):
+    question = standalone(question, history)
+    label, chosen_by = route(question)
+    if label == "off-topic":
+        answer = node_decline({})["answer"]
+    elif label == "A":
+        answer = ask("Answer in one sentence.", question)
+    elif label == "B":
+        answer = single_step(question)
+    else:
+        answer = multi_step(question)
+    print(f"route: {label} (chosen by {chosen_by})")
+    return label, answer
+```
+
+`routed_rag` returns the same thing as `adaptive_rag`. To use it with the clarification
+step, call it in `node_answer` in section 8.2.
+
+**Do not assume 0.6 is right.** When we cross-validated the 40 training questions, the
+classifier was right 80% of the time overall, and still 80% of the time on the questions
+where it scored 0.6 or more. With so little data, a high score did not mean a better answer.
+Check this on your own questions before trusting a limit.
+
+### 8.5 Jev as the router
+
+[Jev](https://docs.typesafe.ai/introduction) is a hosted model from TypeSafe built for
+decisions rather than text. You send it a **state** (here, the question) and **typed
+questions** about it. It returns a value and probabilities, with no text to parse. Two
+question types matter here:
+
+| Type | Returns | We use it for |
+|---|---|---|
+| `Noul` | The probability that a statement is true | Is this in scope? |
+| `Choice` | One option, plus a probability for each | A, B or C? |
+
+Both go in **one request**, so scope and complexity are checked together. The LLM router
+above needs two calls for that.
+
+Install it with `pip install typesafe-sdk`, and add `TYPESAFE_API_KEY` to your `.env` file.
+
+```python
+from typesafe_sdk import Choice, Noul, TypeSafeClient
+
+JEV_QUESTIONS = {
+    "in_scope": Noul(instructions=
+        "Is this a general knowledge question, or a question about the OSIRIS-REx, DART "
+        "or Stardust missions? Creative writing, advice and nonsense are not."),
+    "effort": Choice(
+        instructions="How much searching of the NASA mission notes does this question need?",
+        criteria={
+            "A": "None. It is common general knowledge",
+            "B": "One search. It asks for one fact about a mission it names",
+            "C": "Several searches. One fact is needed to find the next, or facts about "
+                 "different events or missions must be combined",
+        }),
+}
+
+def jev_router(question):
+    with TypeSafeClient(model="jev-1.16.0") as client:   # a fixed version, so results stay stable
+        answers = client.system_one(state=question, questions=JEV_QUESTIONS).answers
+    in_scope = answers["in_scope"].noul
+    if in_scope < 0.3:
+        return "off-topic"
+    effort = answers["effort"]
+    if in_scope < 0.7 or effort.probabilities[effort.choice] < MIN_P:
+        return None                                      # not sure: ask the next router
+    return effort.choice
+
+ROUTERS = [jev_router, llm_router]
+```
+
+The 0.3 and 0.7 limits are the starting points TypeSafe suggests. If Jev cannot be reached,
+this code raises an error. In a real product, catch it and return `None`, so the LLM router
+takes over.
+
+**You do not train Jev.** TypeSafe does not fine-tune it on customer data. You steer it by
+rewriting the instructions and option descriptions.
+
+**How good is it?** Two independent tests compared Jev with an LLM router:
+
+| Test | Result with Jev | Keep in mind |
+|---|---|---|
+| [Adaptive RAG project](https://github.com/wimaniac/adaptive-rag-router-typesafe-jev), 70 questions | About 67% lower cost and 54% lower median time; answer quality judged no worse | Small test, one setup |
+| [WPP Research](https://research.wpp.com/blog/llm-routing-with-jev-accuracy-latency-and-cost), 4 sets of 100 questions | Decisions took 235–274 ms instead of 643–720 ms, at about half the cost; answers were better on two sets and worse on two | It chose between *LLMs*, not between A, B and C |
+
+Neither shows how Jev would do on your questions. Run the `TEST` questions from section 8.3
+through each router and compare.
+
+### 8.6 Which router should you use?
+
+| Router | Training data | Cost per question | Gives probabilities | Good when |
+|---|---|---|---|---|
+| LLM with a prompt (8.1) | None | LLM call | Not in our code | You are starting out |
+| Your own classifier (8.3) | Yes | No API cost | Yes | You have labeled questions, or data must stay on your computer |
+| Jev (8.5) | None | $0.042 per million input tokens* | Yes | You want probabilities without training |
+| A chain (8.4) | Depends | Low, plus an LLM call when unsure | Depends | You have real traffic and want to save cost |
+
+*TypeSafe's standard price in December 2026. Check the
+[current price](https://docs.typesafe.ai/models).
+
+A sensible order is to start with the LLM router and save each question with its route. Once
+you have a few hundred checked labels, train your own classifier and put it first in the
+chain.
+
 ## 9. Adaptive RAG vs Self-RAG vs Corrective RAG
 
 | | Adaptive RAG | Corrective RAG | Self-RAG |
@@ -582,6 +869,8 @@ and Self-RAG checks the answer.
 - **The labels are imperfect.** They are created automatically and may be wrong.
 - **They depend on the LLM.** A stronger model answers more questions from memory, so
   class A grows. Changing the LLM can mean retraining the classifier.
+- **A trained classifier goes out of date.** If your documents or your users' questions
+  change, label new examples and train again.
 - **Three levels are coarse.** A two-hop and a four-hop question get the same label.
 - **Class A has no evidence.** If the model misremembers, nothing catches it.
 - **Unclear questions are not handled.** The paper's classifier always picks A, B or C.
@@ -625,4 +914,18 @@ No. It has no multi-step route, and it sorts questions by type rather than compl
 <summary>6. A user asks "When did the capsule land?" Should this go to multi-step?</summary>
 
 No. It is unclear, not complex. Ask which capsule they mean, then one search is enough.
+</details>
+
+<details>
+<summary>7. What is the difference between a classifier and a router?</summary>
+
+The classifier predicts a label. The router decides what to do with it, such as asking an
+LLM when the classifier is unsure.
+</details>
+
+<details>
+<summary>8. Your classifier separates topics well but mixes up B and C. What should you add first?</summary>
+
+More training pairs of B and C questions about the same topic, so that topic alone cannot
+give away the label.
 </details>

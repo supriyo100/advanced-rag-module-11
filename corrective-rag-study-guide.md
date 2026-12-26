@@ -340,6 +340,24 @@ Both changes send more questions to Ambiguous, which means more web searches. Tr
 - **Action mix:** what share of questions goes to each action? A sudden rise in
   Incorrect can mean that your document collection is out of date.
 
+### Could you train your own evaluator?
+
+Yes. The paper fine-tunes T5-Large, and our notebook uses an LLM prompt instead. There are
+two other options, both described for routers in `adaptive-rag-study-guide.md`:
+
+| Option | What you need | Difference from a router |
+|---|---|---|
+| A small trained classifier (section 8.3 there) | Labeled pairs, marked relevant or not | The input is the question **and** the document, not the question alone |
+| Jev, a hosted decision model (section 8.5 there) | An API key and a clear instruction | Ask "Does this document help answer the question?" and read the probability |
+
+Jev returns a probability from 0 to 1, while the paper's evaluator scores from -1 to 1. The
+paper's thresholds therefore do not carry over. Choose new ones using your labeled pairs.
+TypeSafe has a worked example of
+[scoring retrieved passages](https://docs.typesafe.ai/cookbooks/classifying_rag_passages).
+
+A router and an evaluator can work together: the router decides *whether* to search, and
+the evaluator decides whether to *trust* what came back.
+
 ## 8. Limitations
 
 - **The evaluator can be wrong.** At 84.3% accuracy, roughly one judgment in six fails.
