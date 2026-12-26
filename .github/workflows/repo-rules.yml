@@ -1,0 +1,48 @@
+name: Repo rules
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No PDFs or .env files are tracked
+        run: |
+          files=$(git ls-files | grep -iE '\.pdf$|(^|/)\.env$' || true)
+          if [ -n "$files" ]; then
+            echo "::error::These files must stay local:"
+            echo "$files"
+            exit 1
+          fi
+
+      - name: No API keys in tracked files
+        if: always()
+        run: |
+          # -l prints file names only, so a leaked key is not repeated in the log
+          # "your-" placeholders, as in .env.example, are allowed
+          pattern='sk-(?!your-)[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{16,}|tvly-(?!your-)[A-Za-z0-9-]{16,}|hf_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}'
+          status=0
+          files=$(git grep -lIP "$pattern") || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "::error::The key scan itself failed"
+            exit 1
+          fi
+          if [ -n "$files" ]; then
+            echo "::error::Possible API key found in:"
+            echo "$files"
+            exit 1
+          fi
+
+      - name: Notebooks are valid JSON
+        if: always()
+        run: |
+          git ls-files -z '*.ipynb' | xargs -0 -r -n1 python3 -m json.tool > /dev/null
